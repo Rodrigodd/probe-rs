@@ -6,16 +6,20 @@ manufacturer:
   id: 0x44
   cc: 0x2
 chip_detection:
-- !NordicFicrInfo
-  part_address: 0xffc31c
-  variant_address: 0xffc320
-  part: 0x54b15
+- !IdRegister
+  matches:
+  - address: 0xffc31c
+    value: 0x54b15
+  variant:
+    address: 0xffc320
   variants:
     0x41414242: nRF54L15 # QFN48, engineering B
-- !NordicFicrInfo
-  part_address: 0xffc31c
-  variant_address: 0xffc320
-  part: 0x54b15
+- !IdRegister
+  matches:
+  - address: 0xffc31c
+    value: 0x54b15
+  variant:
+    address: 0xffc320
   variants:
     0x41414142: nRF54LM20A
 variants:

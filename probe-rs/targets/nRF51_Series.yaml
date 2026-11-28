@@ -3,9 +3,11 @@ manufacturer:
   id: 0x44
   cc: 0x2
 chip_detection:
-- !NordicConfigId
-  configid_address: 0x1000005c
-  hwid:
+- !IdRegister
+  variant:
+    address: 0x1000005c
+    mask: 0xffff
+  variants:
     0x1d: nRF51822_xxAA
     0x1e: nRF51422_xxAA
     0x20: nRF51822_xxAA

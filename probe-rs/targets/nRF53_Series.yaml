@@ -3,10 +3,12 @@ manufacturer:
   id: 0x44
   cc: 0x2
 chip_detection:
-- !NordicFicrInfo
-  part_address: 0xff020c
-  variant_address: 0xff0210
-  part: 0x5340
+- !IdRegister
+  matches:
+  - address: 0xff020c
+    value: 0x5340
+  variant:
+    address: 0xff0210
   variants:
     0x514b4141: nRF5340_xxAA
     0x434c4141: nRF5340_xxAA

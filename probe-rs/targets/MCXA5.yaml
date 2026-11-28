@@ -4,9 +4,15 @@ manufacturer:
   cc: 0x0
 chip_detection:
 # MCXAP172M240F70RM 22.5.1.29-30: SYSCON.JTAG_ID and DEVICE_TYPE.
-- !NxpMcxa
-  register_address: 0x400917f0
-  jtag_id: 0x0726a02b
+- !IdRegister
+  rom_table_part: 0x0
+  matches:
+  - address: 0x400917f0
+    mask: 0x0fffffff
+    value: 0x0726a02b
+  variant:
+    address: 0x400917f4
+    mask: 0xffff
   variants:
     0x2286: MCXA286
     0x2287: MCXA287

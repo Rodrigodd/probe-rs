@@ -3,10 +3,15 @@ manufacturer:
   id: 0x1f
   cc: 0x0
 chip_detection:
-- !AtsamDsu
-  processor: 6
-  family: 3
-  series: 3
+- !IdRegister
+  rom_table_part: 0xcd0
+  matches:
+  - address: 0x41002118
+    mask: 0xffbf0000
+    value: 0x61830000
+  variant:
+    address: 0x41002118
+    mask: 0xff
   variants:
     0x2: ATSAME53N20A
     0x3: ATSAME53N19A

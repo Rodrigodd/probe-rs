@@ -4,9 +4,15 @@ manufacturer:
   cc: 0x0
 chip_detection:
 # MCXAP64M96FS3RM 14.5.1.30-31 and MCXAP100M96FS6RM 14.5.1.31-32.
-- !NxpMcxa
-  register_address: 0x40091ff0
-  jtag_id: 0x0726602b
+- !IdRegister
+  rom_table_part: 0x0
+  matches:
+  - address: 0x40091ff0
+    mask: 0x0fffffff
+    value: 0x0726602b
+  variant:
+    address: 0x40091ff4
+    mask: 0xffff
   variants:
     0x2132: MCXA132
     0x2133: MCXA133
@@ -14,9 +20,15 @@ chip_detection:
     0x2143: MCXA143
     0x2152: MCXA152
     0x2153: MCXA153
-- !NxpMcxa
-  register_address: 0x40091ff0
-  jtag_id: 0x0726702b
+- !IdRegister
+  rom_table_part: 0x0
+  matches:
+  - address: 0x40091ff0
+    mask: 0x0fffffff
+    value: 0x0726702b
+  variant:
+    address: 0x40091ff4
+    mask: 0xffff
   variants:
     0x2144: MCXA144
     0x2145: MCXA145

@@ -13,17 +13,8 @@ pub enum ChipDetectionMethod {
     /// Chip detection by identification registers in memory.
     IdRegister(IdRegisterDetection),
 
-    /// Microchip ATSAM chip detection information.
-    AtsamDsu(AtsamDsuDetection),
-
     /// Espressif chip detection information.
     Espressif(EspressifDetection),
-
-    /// Nordic Semiconductor FICR CONFIGID-based chip detection information.
-    NordicConfigId(NordicConfigIdDetection),
-
-    /// Nordic Semiconductor FICR INFO-based chip detection information.
-    NordicFicrInfo(NordicFicrDetection),
 
     /// Infineon XMC4000 SCU chip detection information.
     InfineonXmcScu(InfineonXmcScuDetection),
@@ -36,9 +27,6 @@ pub enum ChipDetectionMethod {
 
     /// WCH-Link probe-firmware-based chip detection.
     WchLink(WchLinkDetection),
-
-    /// NXP MCXA SYSCON identification registers.
-    NxpMcxa(NxpMcxaDetection),
 
     /// Wuhan Xinyuan CW32 factory digital-signature detection.
     Cw32Signature(Cw32SignatureDetection),
@@ -60,36 +48,9 @@ impl ChipDetectionMethod {
         }
     }
 
-    /// Returns the ATSAM detection information if available.
-    pub fn as_atsam_dsu(&self) -> Option<&AtsamDsuDetection> {
-        if let Self::AtsamDsu(v) = self {
-            Some(v)
-        } else {
-            None
-        }
-    }
-
     /// Returns the Espressif detection information if available.
     pub fn as_espressif(&self) -> Option<&EspressifDetection> {
         if let Self::Espressif(v) = self {
-            Some(v)
-        } else {
-            None
-        }
-    }
-
-    /// Returns the Nordic CONFIGID detection information if available.
-    pub fn as_nordic_configid(&self) -> Option<&NordicConfigIdDetection> {
-        if let Self::NordicConfigId(v) = self {
-            Some(v)
-        } else {
-            None
-        }
-    }
-
-    /// Returns the Nordic FICR detection information if available.
-    pub fn as_nordic_ficr(&self) -> Option<&NordicFicrDetection> {
-        if let Self::NordicFicrInfo(v) = self {
             Some(v)
         } else {
             None
@@ -257,25 +218,6 @@ impl From<RegisterWidth> for u8 {
     }
 }
 
-/// Microchip ATSAM chip detection information when the device contains a DSU.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AtsamDsuDetection {
-    /// DSU DID register, Processor field
-    pub processor: u8,
-
-    /// DSU DID register, Family field
-    pub family: u8,
-
-    /// DSU DID register, Series field
-    pub series: u8,
-
-    /// Devsel => Target field value
-    #[serde(serialize_with = "hex_keys_indexmap")]
-    #[serde(deserialize_with = "maps_duplicate_key_is_error::deserialize")]
-    pub variants: IndexMap<u8, String>,
-}
-
 /// Espressif chip detection information.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -291,42 +233,6 @@ pub struct EspressifDetection {
     /// Magic chip value => Target name.
     ///
     /// Can be empty if the IDCODE is chip-unique and the family has a single variant.
-    #[serde(serialize_with = "hex_keys_indexmap")]
-    #[serde(deserialize_with = "maps_duplicate_key_is_error::deserialize")]
-    pub variants: IndexMap<u32, String>,
-}
-
-/// Nordic FICR CONFIGID-based chip detection information.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NordicConfigIdDetection {
-    /// FICR CONFIGID address
-    #[serde(serialize_with = "hex_u_int")]
-    pub configid_address: u32,
-
-    /// CONFIGID.HWID => Target name.
-    #[serde(serialize_with = "hex_keys_indexmap")]
-    #[serde(deserialize_with = "maps_duplicate_key_is_error::deserialize")]
-    pub hwid: IndexMap<u32, String>,
-}
-
-/// Nordic FICR INFO-based chip detection information.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NordicFicrDetection {
-    /// FICR INFO.PART address
-    #[serde(serialize_with = "hex_u_int")]
-    pub part_address: u32,
-
-    /// FICR INFO.VARIANT address
-    #[serde(serialize_with = "hex_u_int")]
-    pub variant_address: u32,
-
-    /// The value of INFO.PART
-    #[serde(serialize_with = "hex_u_int")]
-    pub part: u32,
-
-    /// INFO.VARIANT => Target name.
     #[serde(serialize_with = "hex_keys_indexmap")]
     #[serde(deserialize_with = "maps_duplicate_key_is_error::deserialize")]
     pub variants: IndexMap<u32, String>,
@@ -420,24 +326,6 @@ pub struct ObCodeRamSplit {
     #[serde(serialize_with = "hex_keys_indexmap")]
     #[serde(deserialize_with = "maps_duplicate_key_is_error::deserialize")]
     pub variants: IndexMap<u8, String>,
-}
-
-/// NXP MCXA chip detection using the SYSCON JTAG_ID and DEVICE_TYPE registers.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NxpMcxaDetection {
-    /// Address of SYSCON.JTAG_ID. DEVICE_TYPE is the following 32-bit register.
-    #[serde(serialize_with = "hex_u_int")]
-    pub register_address: u32,
-
-    /// Expected JTAG_ID, excluding its revision field (bits 31:28).
-    #[serde(serialize_with = "hex_u_int")]
-    pub jtag_id: u32,
-
-    /// DEVICE_TYPE.DEVICE_TYPE_NUM (bits 15:0) => Target name.
-    #[serde(serialize_with = "hex_keys_indexmap")]
-    #[serde(deserialize_with = "maps_duplicate_key_is_error::deserialize")]
-    pub variants: IndexMap<u16, String>,
 }
 
 /// Wuhan Xinyuan (CMSemicon) CW32 chip detection via the factory

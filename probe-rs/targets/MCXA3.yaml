@@ -4,15 +4,27 @@ manufacturer:
   cc: 0x0
 chip_detection:
 # MCXAP100M180F40RM 14.5.1.36-37 and MCXAP144M240F60RM 14.5.1.30-31.
-- !NxpMcxa
-  register_address: 0x40091ff0
-  jtag_id: 0x0726902b
+- !IdRegister
+  rom_table_part: 0x0
+  matches:
+  - address: 0x40091ff0
+    mask: 0x0fffffff
+    value: 0x0726902b
+  variant:
+    address: 0x40091ff4
+    mask: 0xffff
   variants:
     0x2343: MCXA343
     0x2344: MCXA344
-- !NxpMcxa
-  register_address: 0x40091ff0
-  jtag_id: 0x0726802b
+- !IdRegister
+  rom_table_part: 0x0
+  matches:
+  - address: 0x40091ff0
+    mask: 0x0fffffff
+    value: 0x0726802b
+  variant:
+    address: 0x40091ff4
+    mask: 0xffff
   variants:
     0x2345: MCXA345
     0x2346: MCXA346

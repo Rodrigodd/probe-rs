@@ -53,22 +53,28 @@ manufacturer:
   id: 0x44
   cc: 0x2
 chip_detection:
-- !NordicFicrInfo
-  part_address: 0xff0140
-  variant_address: 0xff0148
-  part: 0x9160
+- !IdRegister
+  matches:
+  - address: 0xff0140
+    value: 0x9160
+  variant:
+    address: 0xff0148
   variants:
     0x41434953: nRF9160_xxAA # This is the B1A variant
-- !NordicFicrInfo
-  part_address: 0xff0140
-  variant_address: 0xff0148
-  part: 0x9161
+- !IdRegister
+  matches:
+  - address: 0xff0140
+    value: 0x9161
+  variant:
+    address: 0xff0148
   variants:
     0x4143414c: nRF9161_xxAA
-- !NordicFicrInfo
-  part_address: 0xff0140
-  variant_address: 0xff0148
-  part: 0x9151
+- !IdRegister
+  matches:
+  - address: 0xff0140
+    value: 0x9151
+  variant:
+    address: 0xff0148
   variants:
     0x4143414c: nRF9151_xxAA
 pack_file_release: 8.59.0

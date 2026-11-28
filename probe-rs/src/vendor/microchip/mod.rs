@@ -1,24 +1,16 @@
 //! Microchip vendor support.
 
-use jep106::JEP106Code;
-use probe_rs_target::{Chip, chip_detection::ChipDetectionMethod};
+use probe_rs_target::Chip;
 
 use crate::{
-    Error,
-    architecture::arm::{ArmChipInfo, ArmDebugInterface, FullyQualifiedApAddress},
-    config::{DebugSequence, Registry},
+    config::DebugSequence,
     vendor::{
         Vendor,
-        microchip::sequences::{
-            atsam::{AtSAM, DsuDid},
-            mec17xx::Mec172x,
-        },
+        microchip::sequences::{atsam::AtSAM, mec17xx::Mec172x},
     },
 };
 
 pub mod sequences;
-
-const JEP_ATMEL: JEP106Code = JEP106Code::new(0x0, 0x1f);
 
 /// Microchip
 #[derive(docsplay::Display)]
@@ -41,47 +33,5 @@ impl Vendor for Microchip {
         };
 
         Some(sequence)
-    }
-
-    fn try_detect_arm_chip(
-        &self,
-        registry: &Registry,
-        interface: &mut dyn ArmDebugInterface,
-        chip_info: ArmChipInfo,
-    ) -> Result<Option<String>, Error> {
-        if chip_info.manufacturer != JEP_ATMEL || chip_info.part != 0xCD0 {
-            return Ok(None);
-        }
-
-        // FIXME: This is a bit shaky but good enough for now.
-        let access_port = &FullyQualifiedApAddress::v1_with_default_dp(0);
-        // This device has an Atmel DSU - Read and parse the DSU DID register
-        let did = DsuDid(
-            interface
-                .memory_interface(access_port)?
-                .read_word_32(DsuDid::ADDRESS)?,
-        );
-
-        for family in registry.families() {
-            for info in family
-                .chip_detection
-                .iter()
-                .filter_map(ChipDetectionMethod::as_atsam_dsu)
-            {
-                if info.processor != did.processor() as u8
-                    || info.family != did.family() as u8
-                    || info.series != did.series() as u8
-                {
-                    continue;
-                }
-                for (devsel, variant) in info.variants.iter() {
-                    if *devsel == did.devsel() as u8 {
-                        return Ok(Some(variant.clone()));
-                    }
-                }
-            }
-        }
-
-        Ok(None)
     }
 }
