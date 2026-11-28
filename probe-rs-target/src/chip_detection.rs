@@ -4,12 +4,15 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_with::rust::maps_duplicate_key_is_error;
 
-use crate::serialize::{hex_keys_indexmap, hex_u_int};
+use crate::serialize::{hex_keys_indexmap, hex_option, hex_u_int};
 
 /// Vendor-specific chip detection information.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum ChipDetectionMethod {
+    /// Chip detection by identification registers in memory.
+    IdRegister(IdRegisterDetection),
+
     /// Microchip ATSAM chip detection information.
     AtsamDsu(AtsamDsuDetection),
 
@@ -48,6 +51,15 @@ pub enum ChipDetectionMethod {
 }
 
 impl ChipDetectionMethod {
+    /// Returns the identification register detection information if available.
+    pub fn as_id_register(&self) -> Option<&IdRegisterDetection> {
+        if let Self::IdRegister(v) = self {
+            Some(v)
+        } else {
+            None
+        }
+    }
+
     /// Returns the ATSAM detection information if available.
     pub fn as_atsam_dsu(&self) -> Option<&AtsamDsuDetection> {
         if let Self::AtsamDsu(v) = self {
@@ -126,6 +138,121 @@ impl ChipDetectionMethod {
             Some(v)
         } else {
             None
+        }
+    }
+}
+
+/// Chip detection by identification registers in memory, read through access port 0.
+///
+/// It is only tried on chips whose ROM table reports the manufacturer of the family.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdRegisterDetection {
+    /// Part number that the ROM table must report. Any part number matches if not set.
+    #[serde(default, serialize_with = "hex_option")]
+    pub rom_table_part: Option<u16>,
+
+    /// Registers that must hold the given values before `variant` is read.
+    #[serde(default)]
+    pub matches: Vec<IdRegisterMatch>,
+
+    /// The register field that selects the target.
+    pub variant: IdRegister,
+
+    /// `variant` field value => Target name.
+    #[serde(serialize_with = "hex_keys_indexmap")]
+    #[serde(deserialize_with = "maps_duplicate_key_is_error::deserialize")]
+    pub variants: IndexMap<u32, String>,
+}
+
+/// A field of an identification register.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdRegister {
+    /// Address of the register.
+    #[serde(serialize_with = "hex_u_int")]
+    pub address: u64,
+
+    /// Access width of the register, 32 bits if not set.
+    #[serde(default)]
+    pub width: Option<RegisterWidth>,
+
+    /// The bits of the field, all bits if not set.
+    #[serde(default, serialize_with = "hex_option")]
+    pub mask: Option<u32>,
+}
+
+impl IdRegister {
+    /// Returns the field of the register `value`, shifted down to bit 0.
+    pub fn field(&self, value: u32) -> u32 {
+        let mask = self.mask.unwrap_or(u32::MAX);
+        (value & mask)
+            .checked_shr(mask.trailing_zeros())
+            .unwrap_or(0)
+    }
+}
+
+/// An identification register field that must hold a value.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdRegisterMatch {
+    /// Address of the register.
+    #[serde(serialize_with = "hex_u_int")]
+    pub address: u64,
+
+    /// Access width of the register, 32 bits if not set.
+    #[serde(default)]
+    pub width: Option<RegisterWidth>,
+
+    /// The bits that are compared, all bits if not set.
+    #[serde(default, serialize_with = "hex_option")]
+    pub mask: Option<u32>,
+
+    /// The expected value of the masked bits, not shifted.
+    #[serde(serialize_with = "hex_u_int")]
+    pub value: u32,
+}
+
+impl IdRegisterMatch {
+    /// Whether the register `value` holds the expected bits.
+    pub fn matches(&self, value: u32) -> bool {
+        value & self.mask.unwrap_or(u32::MAX) == self.value
+    }
+}
+
+/// The access width of a register, in bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub enum RegisterWidth {
+    /// 8 bits
+    U8,
+    /// 16 bits
+    U16,
+    /// 32 bits
+    U32,
+}
+
+impl TryFrom<u8> for RegisterWidth {
+    type Error = String;
+
+    fn try_from(bits: u8) -> Result<Self, Self::Error> {
+        match bits {
+            8 => Ok(Self::U8),
+            16 => Ok(Self::U16),
+            32 => Ok(Self::U32),
+            _ => Err(format!(
+                "unsupported register width {bits}, expected 8, 16 or 32"
+            )),
+        }
+    }
+}
+
+impl From<RegisterWidth> for u8 {
+    fn from(width: RegisterWidth) -> Self {
+        match width {
+            RegisterWidth::U8 => 8,
+            RegisterWidth::U16 => 16,
+            RegisterWidth::U32 => 32,
         }
     }
 }
@@ -373,4 +500,33 @@ pub struct TiCfgApDetection {
     #[serde(serialize_with = "hex_keys_indexmap")]
     #[serde(deserialize_with = "maps_duplicate_key_is_error::deserialize")]
     pub variants: IndexMap<u32, String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn id_register_fields() {
+        let method: ChipDetectionMethod = yaml_serde::from_str(
+            "!IdRegister
+            matches:
+            - { address: 0x41002120, mask: 0x0ff00fff, value: 0x0ba00053 }
+            variant: { address: 0x41002120, width: 32, mask: 0x000ff000 }
+            variants: { 0xa: Chip }",
+        )
+        .unwrap();
+        let method = method.as_id_register().unwrap();
+
+        let did = 0x0ba0_a053;
+        assert!(method.matches[0].matches(did));
+        assert!(!method.matches[0].matches(0x0bb0_a053));
+        assert_eq!(method.variant.field(did), 0xa);
+    }
+
+    #[test]
+    fn id_register_rejects_unsupported_width() {
+        let method = yaml_serde::from_str::<IdRegister>("{ address: 0x0, width: 24 }");
+        assert!(method.is_err());
+    }
 }

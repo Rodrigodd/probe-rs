@@ -30,6 +30,7 @@ pub mod amd;
 pub mod asrmicro;
 pub mod gigadevice;
 pub mod holtek;
+mod id_register;
 pub mod infineon;
 pub mod maxim;
 pub mod microchip;
@@ -265,6 +266,10 @@ fn identify_arm_chip_from_rom_table(
     interface: &mut dyn ArmDebugInterface,
     chip_info: ArmChipInfo,
 ) -> Result<Target, Error> {
+    if let Some(target_name) = id_register::identify(registry, interface, chip_info) {
+        return Ok(registry.get_target_by_name(&target_name)?);
+    }
+
     for vendor in vendors().iter() {
         // TODO: only consider families with matching JEP106.
         if let Some(target_name) = vendor.try_detect_arm_chip(registry, interface, chip_info)? {
