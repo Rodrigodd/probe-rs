@@ -1,1 +1,1 @@
-Replaced the `AtsamDsu`, `NordicConfigId`, `NordicFicrInfo` and `NxpMcxa` chip detection methods with the `IdRegister` detection method, which identifies an ARM chip by the values of identification registers in memory, which can have wildcard digits.
+Replaced the `AtsamDsu`, `NordicConfigId`, `NordicFicrInfo` and `NxpMcxa` chip detection methods with the `IdRegister` detection method, which identifies an ARM chip by matching identification registers in memory, in an access port or in the debug port against values that can have wildcard digits.

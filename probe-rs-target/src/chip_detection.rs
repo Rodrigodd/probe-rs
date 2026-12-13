@@ -137,7 +137,7 @@ pub struct MicrochipDsuDidDetection {
     pub variants: IndexMap<u8, String>,
 }
 
-/// Chip detection by identification registers in memory, read through an access port.
+/// Chip detection by identification registers in memory, in an access port or in the debug port.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(try_from = "UncheckedIdRegisterDetection")]
 pub struct IdRegisterDetection {
@@ -203,6 +203,12 @@ impl TryFrom<UncheckedIdRegisterDetection> for IdRegisterDetection {
         };
 
         for register in &detection.registers {
+            if register.space == RegisterSpace::Dp && register.address > 0xff {
+                return Err(format!(
+                    "the DP register address {:#x} must be at most 0xff",
+                    register.address
+                ));
+            }
             if register.value.is_some() == register.variants.is_some() {
                 return Err(format!(
                     "the register at {:#x} must have either a value or variants",
@@ -230,7 +236,11 @@ impl TryFrom<UncheckedIdRegisterDetection> for IdRegisterDetection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IdRegister {
-    /// Address of the register.
+    /// Where the register is, in memory if not set.
+    #[serde(default)]
+    pub space: RegisterSpace,
+
+    /// Address of the register, in its space.
     #[serde(serialize_with = "hex_u_int")]
     pub address: u64,
 
@@ -254,6 +264,23 @@ fn deserialize_variants<'de, D: serde::Deserializer<'de>>(
     );
 
     Ok(Option::<Unique>::deserialize(deserializer)?.map(|unique| unique.0))
+}
+
+/// Where an identification register is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RegisterSpace {
+    /// In memory, read through the access port of the method.
+    #[default]
+    Memory,
+
+    /// A register of the access port of the method. Its address is the register address in the
+    /// access port.
+    Ap,
+
+    /// A register of the debug port, read whatever its version is. Its address is
+    /// `bank << 4 | address`, e.g. `0x24` for TARGETID.
+    Dp,
 }
 
 /// A register value, in which some bits may match any value.
@@ -682,6 +709,10 @@ mod tests {
                 "duplicate",
             ),
             ("{ address: 0x0, variants: { '0x1y': A } }", "invalid digit"),
+            (
+                "{ space: dp, address: 0x100, variants: { 0x1: A } }",
+                "at most 0xff",
+            ),
         ] {
             let result = id_register(&format!("registers: [{registers}]"));
             assert!(
