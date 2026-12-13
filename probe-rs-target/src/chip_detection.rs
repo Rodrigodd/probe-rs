@@ -201,14 +201,14 @@ pub struct IdRegisterDetection {
 
 impl IdRegisterDetection {
     /// Returns the registers that must hold a value, with the value.
-    pub fn matches(&self) -> impl Iterator<Item = (&IdRegister, u32)> {
+    pub fn matches(&self) -> impl Iterator<Item = (&IdRegister, &RegisterPattern)> {
         self.registers
             .iter()
-            .filter_map(|register| Some((register, register.value?)))
+            .filter_map(|register| Some((register, register.value.as_ref()?)))
     }
 
     /// Returns the register that selects the target, with its register value => Target name map.
-    pub fn selector(&self) -> Option<(&IdRegister, &IndexMap<u32, String>)> {
+    pub fn selector(&self) -> Option<(&IdRegister, &IndexMap<RegisterPattern, String>)> {
         self.registers
             .iter()
             .find_map(|register| Some((register, register.variants.as_ref()?)))
@@ -265,43 +265,180 @@ pub struct IdRegister {
     pub address: u64,
 
     /// The value that the register must hold.
-    #[serde(default, serialize_with = "hex_option")]
-    pub value: Option<u32>,
+    #[serde(default)]
+    pub value: Option<RegisterPattern>,
 
-    /// Register value => Target name, on the register that selects the target.
-    #[serde(default, serialize_with = "serialize_variants")]
-    #[serde(deserialize_with = "deserialize_variants")]
-    pub variants: Option<IndexMap<u32, String>>,
-}
-
-fn serialize_variants<S: serde::Serializer>(
-    variants: &Option<IndexMap<u32, String>>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    struct Hex<'a>(&'a IndexMap<u32, String>);
-
-    impl Serialize for Hex<'_> {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            hex_keys_indexmap(self.0, serializer)
-        }
-    }
-
-    match variants {
-        Some(variants) => serializer.serialize_some(&Hex(variants)),
-        None => serializer.serialize_none(),
-    }
+    /// Register value => Target name, on the register that selects the target. The first value
+    /// that matches selects the target.
+    #[serde(default, deserialize_with = "deserialize_variants")]
+    pub variants: Option<IndexMap<RegisterPattern, String>>,
 }
 
 fn deserialize_variants<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Option<IndexMap<u32, String>>, D::Error> {
+) -> Result<Option<IndexMap<RegisterPattern, String>>, D::Error> {
     #[derive(Deserialize)]
     struct Unique(
         #[serde(deserialize_with = "maps_duplicate_key_is_error::deserialize")]
-        IndexMap<u32, String>,
+        IndexMap<RegisterPattern, String>,
     );
 
     Ok(Option::<Unique>::deserialize(deserializer)?.map(|unique| unique.0))
+}
+
+/// A register value, in which some bits may match any value.
+///
+/// In a target description, it is a number, or a string with a hex (`0x`) or binary (`0b`)
+/// number in which `x` is a digit that matches any value, e.g. `"0x6184_xx01"`. `_` separates
+/// digits. The bits above the digits must be 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RegisterPattern {
+    /// The bits that are compared.
+    pub mask: u32,
+    /// The value of the bits that are compared. It is 0 outside of `mask`.
+    pub value: u32,
+}
+
+impl RegisterPattern {
+    /// A pattern that matches only `value`.
+    pub const fn exact(value: u32) -> Self {
+        Self {
+            mask: u32::MAX,
+            value,
+        }
+    }
+
+    /// Returns whether the register `value` matches the pattern.
+    pub fn matches(&self, value: u32) -> bool {
+        value & self.mask == self.value
+    }
+}
+
+impl std::str::FromStr for RegisterPattern {
+    type Err = String;
+
+    fn from_str(pattern: &str) -> Result<Self, Self::Err> {
+        let (digit_bits, digits) = if let Some(digits) = pattern.strip_prefix("0x") {
+            (4, digits)
+        } else if let Some(digits) = pattern.strip_prefix("0b") {
+            (1, digits)
+        } else {
+            return Err(format!(
+                "expected a value starting with 0x or 0b, found {pattern:?}"
+            ));
+        };
+
+        let digit_mask = (1u64 << digit_bits) - 1;
+        let (mut mask, mut value, mut bits) = (0u64, 0u64, 0);
+        for digit in digits.chars().filter(|c| *c != '_') {
+            let (digit_mask, digit) = match digit {
+                'x' => (0, 0),
+                _ => match digit.to_digit(1 << digit_bits) {
+                    Some(digit) => (digit_mask, u64::from(digit)),
+                    None => return Err(format!("invalid digit {digit:?} in {pattern:?}")),
+                },
+            };
+            mask = mask << digit_bits | digit_mask;
+            value = value << digit_bits | digit;
+            bits += digit_bits;
+            if bits > 32 {
+                return Err(format!("{pattern:?} has more than 32 bits"));
+            }
+        }
+        if bits == 0 {
+            return Err(format!("{pattern:?} has no digits"));
+        }
+
+        Ok(Self {
+            mask: (mask | u64::from(u32::MAX) << bits) as u32,
+            value: value as u32,
+        })
+    }
+}
+
+impl std::fmt::Display for RegisterPattern {
+    /// Writes the pattern in hex if each hex digit is either compared or not, or in binary
+    /// otherwise.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.mask == u32::MAX {
+            return write!(f, "{:#x}", self.value);
+        }
+
+        let (prefix, digit_bits) = if (0..8).all(|i| matches!(self.mask >> (i * 4) & 0xf, 0 | 0xf))
+        {
+            ("0x", 4)
+        } else {
+            ("0b", 1)
+        };
+        let digits = 32 / digit_bits;
+        let digit_mask = (1 << digit_bits) - 1;
+
+        f.write_str(prefix)?;
+        for i in (0..digits).rev() {
+            let shift = i * digit_bits;
+            if self.mask >> shift & digit_mask == 0 {
+                f.write_str("x")?;
+            } else {
+                write!(f, "{:x}", self.value >> shift & digit_mask)?;
+            }
+            if i != 0 && i % 4 == 0 {
+                f.write_str("_")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for RegisterPattern {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            serializer.collect_str(self)
+        } else {
+            (self.mask, self.value).serialize(serializer)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for RegisterPattern {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if deserializer.is_human_readable() {
+            return deserializer.deserialize_any(RegisterPatternVisitor);
+        }
+
+        let (mask, value) = <(u32, u32)>::deserialize(deserializer)?;
+        if value & !mask != 0 {
+            return Err(serde::de::Error::custom(format!(
+                "value {value:#x} has bits outside of mask {mask:#x}"
+            )));
+        }
+        Ok(Self { mask, value })
+    }
+}
+
+struct RegisterPatternVisitor;
+
+impl serde::de::Visitor<'_> for RegisterPatternVisitor {
+    type Value = RegisterPattern;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a 32-bit value, or a hex or binary value with x digits")
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<RegisterPattern, E> {
+        u32::try_from(value)
+            .map(RegisterPattern::exact)
+            .map_err(|_| E::invalid_value(serde::de::Unexpected::Unsigned(value), &self))
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<RegisterPattern, E> {
+        u32::try_from(value)
+            .map(RegisterPattern::exact)
+            .map_err(|_| E::invalid_value(serde::de::Unexpected::Signed(value), &self))
+    }
+
+    fn visit_str<E: serde::de::Error>(self, pattern: &str) -> Result<RegisterPattern, E> {
+        pattern.parse().map_err(E::custom)
+    }
 }
 
 /// Espressif chip detection information.
@@ -524,7 +661,9 @@ mod tests {
         - address: 0x10000104
           variants:
             0x41414141: ChipA
-            0x41414142: ChipB";
+            0x41414142: ChipB
+            \"0b0100_0001_0100_0001_0100_0001_0100_0x11\": ChipC
+            \"0xx000_00xx\": ChipD";
 
     #[test]
     fn id_register_values() {
@@ -535,13 +674,44 @@ mod tests {
 
         let matches = method
             .matches()
-            .map(|(register, value)| (register.address, value))
+            .map(|(register, value)| (register.address, *value))
             .collect::<Vec<_>>();
-        assert_eq!(matches, [(0x10000100, 0x52805)]);
+        assert_eq!(matches, [(0x10000100, RegisterPattern::exact(0x52805))]);
 
         let (register, targets) = method.selector().unwrap();
         assert_eq!(register.address, 0x10000104);
-        assert_eq!(targets[&0x41414142], "ChipB");
+        assert_eq!(targets[&RegisterPattern::exact(0x41414142)], "ChipB");
+    }
+
+    #[test]
+    fn register_patterns() {
+        for (pattern, mask, value, written) in [
+            ("0x52805", u32::MAX, 0x52805, "0x52805"),
+            ("0x6184_xx01", 0xffff_00ff, 0x6184_0001, "0x6184_xx01"),
+            ("0xx", 0xffff_fff0, 0, "0x0000_000x"),
+            (
+                "0b1x_01",
+                0xffff_fffb,
+                0b1001,
+                "0b0000_0000_0000_0000_0000_0000_0000_1x01",
+            ),
+        ] {
+            let parsed = pattern.parse::<RegisterPattern>().unwrap();
+            assert_eq!((parsed.mask, parsed.value), (mask, value), "{pattern}");
+            assert_eq!(parsed.to_string(), written);
+        }
+
+        let pattern = "0x6184_xx01".parse::<RegisterPattern>().unwrap();
+        assert!(pattern.matches(0x6184_2301));
+        assert!(!pattern.matches(0x6184_2302));
+        assert!(!pattern.matches(0x7184_2301));
+    }
+
+    #[test]
+    fn register_patterns_reject_invalid_values() {
+        for pattern in ["52805", "0x", "0x_", "0x12g4", "0b102", "0x1_0000_0000"] {
+            assert!(pattern.parse::<RegisterPattern>().is_err(), "{pattern}");
+        }
     }
 
     #[test]
@@ -569,6 +739,11 @@ mod tests {
                 "{ address: 0x0, variants: { 0x1: A, 0x1: B } }",
                 "duplicate",
             ),
+            (
+                "{ address: 0x0, variants: { 0x1: A, '0x0000_0001': B } }",
+                "duplicate",
+            ),
+            ("{ address: 0x0, variants: { '0x1y': A } }", "invalid digit"),
         ] {
             let result = id_register(&format!("registers: [{registers}]"));
             assert!(

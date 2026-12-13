@@ -62,9 +62,9 @@ pub(crate) fn identify(
     };
 
     for method in methods {
-        let matches = method
-            .matches()
-            .all(|(register, expected)| read(register.address) == Some(expected));
+        let matches = method.matches().all(|(register, expected)| {
+            read(register.address).is_some_and(|value| expected.matches(value))
+        });
         if !matches {
             continue;
         }
@@ -74,7 +74,7 @@ pub(crate) fn identify(
         let Some(value) = read(register.address) else {
             continue;
         };
-        if let Some(target) = targets.get(&value) {
+        if let Some((_, target)) = targets.iter().find(|(pattern, _)| pattern.matches(value)) {
             return Some(target.clone());
         }
     }
