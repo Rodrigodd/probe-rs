@@ -3,10 +3,16 @@
 
 use std::collections::HashMap;
 
-use probe_rs_target::chip_detection::ChipDetectionMethod;
+use probe_rs_target::{
+    ApAddress,
+    chip_detection::{ChipDetectionMethod, IdRegister},
+};
 
 use crate::{
-    architecture::arm::{ArmChipInfo, ArmDebugInterface},
+    architecture::arm::{
+        ApV2Address, ArmChipInfo, ArmDebugInterface, ArmError, FullyQualifiedApAddress,
+        dp::DpAddress,
+    },
     config::Registry,
 };
 
@@ -17,7 +23,7 @@ pub(crate) fn identify(
     interface: &mut dyn ArmDebugInterface,
     chip_info: &ArmChipInfo,
 ) -> Option<String> {
-    let mut methods = registry
+    let methods = registry
         .families()
         .iter()
         .flat_map(|family| {
@@ -33,43 +39,23 @@ pub(crate) fn identify(
                     .rom_table_part
                     .is_none_or(|part| part == chip_info.part)
         })
-        .map(|(_, method)| method)
-        .peekable();
-    methods.peek()?;
+        .map(|(_, method)| method);
 
-    let ap = &chip_info.access_port;
-    let mut memory = interface
-        .memory_interface(ap)
-        .inspect_err(|error| tracing::debug!(?ap, %error, "Cannot read the ID registers"))
-        .ok()?;
-
-    // Check if the AP is accessible
-    let status = memory.generic_status();
-    if !matches!(status, Ok(status) if status.DeviceEn()) {
-        tracing::debug!(?ap, ?status, "Cannot read the ID registers");
-        return None;
-    }
-
-    // Families share registers, so read each once. Failures are cached too.
-    let mut values = HashMap::new();
-    let mut read = |address: u64| {
-        *values
-            .entry(address)
-            .or_insert_with(|| match memory.read_word_32(address) {
-                Ok(value) => {
-                    tracing::debug!("ID register {address:#010x}: {value:#010x}");
-                    Some(value)
-                }
-                Err(error) => {
-                    tracing::debug!("Failed to read the ID register {address:#010x}: {error}");
-                    None
-                }
-            })
+    let mut reader = Reader {
+        interface,
+        values: HashMap::new(),
+        accessible: HashMap::new(),
     };
 
     for method in methods {
+        let ap = match &method.ap {
+            Some(ap) => fully_qualified_ap(chip_info.access_port.dp(), ap),
+            None => chip_info.access_port.clone(),
+        };
+        let mut read = |register: &IdRegister| reader.read(&ap, register);
+
         let matches = method.matches().all(|(register, expected)| {
-            read(register.address).is_some_and(|value| expected.matches(value))
+            read(register).is_some_and(|value| expected.matches(value))
         });
         if !matches {
             continue;
@@ -77,7 +63,7 @@ pub(crate) fn identify(
         let Some((register, targets)) = method.selector() else {
             continue;
         };
-        let Some(value) = read(register.address) else {
+        let Some(value) = read(register) else {
             continue;
         };
         if let Some((_, target)) = targets.iter().find(|(pattern, _)| pattern.matches(value)) {
@@ -86,4 +72,70 @@ pub(crate) fn identify(
     }
 
     None
+}
+
+fn fully_qualified_ap(dp: DpAddress, ap: &ApAddress) -> FullyQualifiedApAddress {
+    match ap {
+        ApAddress::V1(ap) => FullyQualifiedApAddress::v1_with_dp(dp, *ap),
+        ApAddress::V2(ap) => FullyQualifiedApAddress::v2_with_dp(dp, ApV2Address::new(*ap)),
+    }
+}
+
+/// Reads identification registers. Families share registers, so each is read once, and failures
+/// are cached too.
+struct Reader<'a> {
+    interface: &'a mut dyn ArmDebugInterface,
+    values: HashMap<(FullyQualifiedApAddress, u64), Option<u32>>,
+    accessible: HashMap<FullyQualifiedApAddress, bool>,
+}
+
+impl Reader<'_> {
+    fn read(&mut self, ap: &FullyQualifiedApAddress, register: &IdRegister) -> Option<u32> {
+        if !self.is_accessible(ap) {
+            return None;
+        }
+
+        let address = register.address;
+        let key = (ap.clone(), address);
+        if let Some(value) = self.values.get(&key) {
+            return *value;
+        }
+
+        let value = match self.read_memory(ap, address) {
+            Ok(value) => {
+                tracing::debug!(?ap, "ID register {address:#010x}: {value:#010x}");
+                Some(value)
+            }
+            Err(error) => {
+                tracing::debug!(
+                    ?ap,
+                    "Failed to read the ID register {address:#010x}: {error}"
+                );
+                None
+            }
+        };
+        self.values.insert(key, value);
+        value
+    }
+
+    fn is_accessible(&mut self, ap: &FullyQualifiedApAddress) -> bool {
+        if let Some(accessible) = self.accessible.get(ap) {
+            return *accessible;
+        }
+
+        let status = self
+            .interface
+            .memory_interface(ap)
+            .and_then(|mut memory| memory.generic_status());
+        let accessible = matches!(status, Ok(status) if status.DeviceEn());
+        if !accessible {
+            tracing::debug!(?ap, ?status, "Cannot read the ID registers");
+        }
+        self.accessible.insert(ap.clone(), accessible);
+        accessible
+    }
+
+    fn read_memory(&mut self, ap: &FullyQualifiedApAddress, address: u64) -> Result<u32, ArmError> {
+        self.interface.memory_interface(ap)?.read_word_32(address)
+    }
 }
