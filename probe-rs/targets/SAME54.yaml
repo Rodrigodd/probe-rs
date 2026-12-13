@@ -3,15 +3,15 @@ manufacturer:
   id: 0x1f
   cc: 0x0
 chip_detection:
-- !AtsamDsu
-  processor: 6
-  family: 3
-  series: 4
-  variants:
-    0x0: ATSAME54P20A
-    0x1: ATSAME54P19A
-    0x2: ATSAME54N20A
-    0x3: ATSAME54N19A
+- !IdRegister
+  rom_table_part: 0xcd0
+  registers:
+  - address: 0x41002118 # DSU DID
+    variants:
+      "0b0110_0001_1x00_0100_xxxx_xxxx_0000_0000": ATSAME54P20A
+      "0b0110_0001_1x00_0100_xxxx_xxxx_0000_0001": ATSAME54P19A
+      "0b0110_0001_1x00_0100_xxxx_xxxx_0000_0010": ATSAME54N20A
+      "0b0110_0001_1x00_0100_xxxx_xxxx_0000_0011": ATSAME54N19A
 variants:
 - name: ATSAME54N19A
   cores:

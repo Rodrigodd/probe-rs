@@ -3,17 +3,17 @@ manufacturer:
   id: 0x1f
   cc: 0x0
 chip_detection:
-- !AtsamDsu
-  processor: 6
-  family: 3
-  series: 1
-  variants:
-    0x0: ATSAME51N20A
-    0x1: ATSAME51N19A
-    0x2: ATSAME51J19A
-    0x3: ATSAME51J18A
-    0x4: ATSAME51J20A
-    0x6: ATSAME51G18A
+- !IdRegister
+  rom_table_part: 0xcd0
+  registers:
+  - address: 0x41002118 # DSU DID
+    variants:
+      "0b0110_0001_1x00_0001_xxxx_xxxx_0000_0000": ATSAME51N20A
+      "0b0110_0001_1x00_0001_xxxx_xxxx_0000_0001": ATSAME51N19A
+      "0b0110_0001_1x00_0001_xxxx_xxxx_0000_0010": ATSAME51J19A
+      "0b0110_0001_1x00_0001_xxxx_xxxx_0000_0011": ATSAME51J18A
+      "0b0110_0001_1x00_0001_xxxx_xxxx_0000_0100": ATSAME51J20A
+      "0b0110_0001_1x00_0001_xxxx_xxxx_0000_0110": ATSAME51G18A
 variants:
 - name: ATSAME51G18A
   cores:

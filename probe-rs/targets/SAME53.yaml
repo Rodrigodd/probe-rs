@@ -3,16 +3,16 @@ manufacturer:
   id: 0x1f
   cc: 0x0
 chip_detection:
-- !AtsamDsu
-  processor: 6
-  family: 3
-  series: 3
-  variants:
-    0x2: ATSAME53N20A
-    0x3: ATSAME53N19A
-    0x4: ATSAME53J20A
-    0x5: ATSAME53J19A
-    0x6: ATSAME53J18A
+- !IdRegister
+  rom_table_part: 0xcd0
+  registers:
+  - address: 0x41002118 # DSU DID
+    variants:
+      "0b0110_0001_1x00_0011_xxxx_xxxx_0000_0010": ATSAME53N20A
+      "0b0110_0001_1x00_0011_xxxx_xxxx_0000_0011": ATSAME53N19A
+      "0b0110_0001_1x00_0011_xxxx_xxxx_0000_0100": ATSAME53J20A
+      "0b0110_0001_1x00_0011_xxxx_xxxx_0000_0101": ATSAME53J19A
+      "0b0110_0001_1x00_0011_xxxx_xxxx_0000_0110": ATSAME53J18A
 variants:
 - name: ATSAME53J18A
   cores:
