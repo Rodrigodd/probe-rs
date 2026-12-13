@@ -3,10 +3,7 @@
 use std::collections::{HashMap, hash_map::Entry};
 
 use jep106::JEP106Code;
-use probe_rs_target::{
-    Chip,
-    chip_detection::{NordicConfigIdDetection, NordicFicrDetection},
-};
+use probe_rs_target::{Chip, chip_detection::NordicConfigIdDetection};
 use sequences::nrf54l::Nrf54L;
 
 use crate::{
@@ -63,14 +60,11 @@ impl Vendor for NordicSemi {
 
         for family in registry.families() {
             for info in family.chip_detection.iter() {
-                let target = if let Some(spec) = info.as_nordic_ficr() {
-                    ficr_info_detect(&mut register_values, memory_interface.as_mut(), spec)
-                } else if let Some(spec) = info.as_nordic_configid() {
-                    configid_detect(&mut register_values, memory_interface.as_mut(), spec)
-                } else {
+                let Some(spec) = info.as_nordic_configid() else {
                     // Family does not have a Nordic specific detection method
                     continue;
                 };
+                let target = configid_detect(&mut register_values, memory_interface.as_mut(), spec);
 
                 if target.is_some() {
                     // We have a match
@@ -81,28 +75,6 @@ impl Vendor for NordicSemi {
 
         Ok(None)
     }
-}
-
-fn ficr_info_detect(
-    register_values: &mut HashMap<u32, u32>,
-    memory_interface: &mut dyn ArmMemoryInterface,
-    spec: &NordicFicrDetection,
-) -> Option<String> {
-    // Read the PART register, if not already read
-    if let Some(part) = read_register_cached(register_values, memory_interface, spec.part_address) {
-        if part != spec.part {
-            return None;
-        }
-
-        // Read the VARIANT register, if not already read
-        if let Some(variant) =
-            read_register_cached(register_values, memory_interface, spec.variant_address)
-        {
-            return spec.variants.get(&variant).cloned();
-        }
-    }
-
-    None
 }
 
 fn configid_detect(

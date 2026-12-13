@@ -25,9 +25,6 @@ pub enum ChipDetectionMethod {
     /// Nordic Semiconductor FICR CONFIGID-based chip detection information.
     NordicConfigId(NordicConfigIdDetection),
 
-    /// Nordic Semiconductor FICR INFO-based chip detection information.
-    NordicFicrInfo(NordicFicrDetection),
-
     /// Infineon XMC4000 SCU chip detection information.
     InfineonXmcScu(InfineonXmcScuDetection),
 
@@ -93,15 +90,6 @@ impl ChipDetectionMethod {
     /// Returns the Nordic CONFIGID detection information if available.
     pub fn as_nordic_configid(&self) -> Option<&NordicConfigIdDetection> {
         if let Self::NordicConfigId(v) = self {
-            Some(v)
-        } else {
-            None
-        }
-    }
-
-    /// Returns the Nordic FICR detection information if available.
-    pub fn as_nordic_ficr(&self) -> Option<&NordicFicrDetection> {
-        if let Self::NordicFicrInfo(v) = self {
             Some(v)
         } else {
             None
@@ -348,28 +336,6 @@ pub struct NordicConfigIdDetection {
     #[serde(serialize_with = "hex_keys_indexmap")]
     #[serde(deserialize_with = "maps_duplicate_key_is_error::deserialize")]
     pub hwid: IndexMap<u32, String>,
-}
-
-/// Nordic FICR INFO-based chip detection information.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NordicFicrDetection {
-    /// FICR INFO.PART address
-    #[serde(serialize_with = "hex_u_int")]
-    pub part_address: u32,
-
-    /// FICR INFO.VARIANT address
-    #[serde(serialize_with = "hex_u_int")]
-    pub variant_address: u32,
-
-    /// The value of INFO.PART
-    #[serde(serialize_with = "hex_u_int")]
-    pub part: u32,
-
-    /// INFO.VARIANT => Target name.
-    #[serde(serialize_with = "hex_keys_indexmap")]
-    #[serde(deserialize_with = "maps_duplicate_key_is_error::deserialize")]
-    pub variants: IndexMap<u32, String>,
 }
 
 /// Infineon XMC4000 SCU chip detection information.
