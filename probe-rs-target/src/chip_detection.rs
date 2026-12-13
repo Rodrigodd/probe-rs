@@ -4,12 +4,15 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_with::rust::maps_duplicate_key_is_error;
 
-use crate::serialize::{hex_keys_indexmap, hex_u_int};
+use crate::serialize::{hex_keys_indexmap, hex_option, hex_u_int};
 
 /// Vendor-specific chip detection information.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum ChipDetectionMethod {
+    /// Chip detection by identification registers in memory.
+    IdRegister(IdRegisterDetection),
+
     /// Microchip ATSAM chip detection information.
     AtsamDsu(AtsamDsuDetection),
 
@@ -51,6 +54,15 @@ pub enum ChipDetectionMethod {
 }
 
 impl ChipDetectionMethod {
+    /// Returns the identification register detection information if available.
+    pub fn as_id_register(&self) -> Option<&IdRegisterDetection> {
+        if let Self::IdRegister(v) = self {
+            Some(v)
+        } else {
+            None
+        }
+    }
+
     /// Returns the ATSAM detection information if available.
     pub fn as_atsam_dsu(&self) -> Option<&AtsamDsuDetection> {
         if let Self::AtsamDsu(v) = self {
@@ -178,6 +190,130 @@ pub struct MicrochipDsuDidDetection {
     #[serde(serialize_with = "hex_keys_indexmap")]
     #[serde(deserialize_with = "maps_duplicate_key_is_error::deserialize")]
     pub variants: IndexMap<u8, String>,
+}
+
+/// Chip detection by identification registers in memory.
+///
+/// It is only tried on chips whose ROM table reports the manufacturer of the family.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "UncheckedIdRegisterDetection")]
+pub struct IdRegisterDetection {
+    /// Part number that the ROM table must report. Any part number matches if not set.
+    #[serde(serialize_with = "hex_option")]
+    pub rom_table_part: Option<u16>,
+
+    /// The registers. Each one either must hold a value or selects the target, and exactly one
+    /// selects the target.
+    ///
+    /// The registers that must hold a value are checked in the order they are listed, and the
+    /// register that selects the target is read after all of them match. A register listed first
+    /// can keep the next ones from being read, e.g. on chips where reading them would fault.
+    pub registers: Vec<IdRegister>,
+}
+
+impl IdRegisterDetection {
+    /// Returns the registers that must hold a value, with the value.
+    pub fn matches(&self) -> impl Iterator<Item = (&IdRegister, u32)> {
+        self.registers
+            .iter()
+            .filter_map(|register| Some((register, register.value?)))
+    }
+
+    /// Returns the register that selects the target, with its register value => Target name map.
+    pub fn selector(&self) -> Option<(&IdRegister, &IndexMap<u32, String>)> {
+        self.registers
+            .iter()
+            .find_map(|register| Some((register, register.variants.as_ref()?)))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UncheckedIdRegisterDetection {
+    #[serde(default)]
+    rom_table_part: Option<u16>,
+    registers: Vec<IdRegister>,
+}
+
+impl TryFrom<UncheckedIdRegisterDetection> for IdRegisterDetection {
+    type Error = String;
+
+    fn try_from(unchecked: UncheckedIdRegisterDetection) -> Result<Self, Self::Error> {
+        let detection = IdRegisterDetection {
+            rom_table_part: unchecked.rom_table_part,
+            registers: unchecked.registers,
+        };
+
+        for register in &detection.registers {
+            if register.value.is_some() == register.variants.is_some() {
+                return Err(format!(
+                    "the register at {:#x} must have either a value or variants",
+                    register.address
+                ));
+            }
+        }
+
+        let selectors = detection
+            .registers
+            .iter()
+            .filter(|register| register.variants.is_some())
+            .count();
+        if selectors != 1 {
+            return Err(format!(
+                "expected exactly one register with variants, found {selectors}"
+            ));
+        }
+
+        Ok(detection)
+    }
+}
+
+/// An identification register, which either must hold a value or selects the target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdRegister {
+    /// Address of the register.
+    #[serde(serialize_with = "hex_u_int")]
+    pub address: u64,
+
+    /// The value that the register must hold.
+    #[serde(default, serialize_with = "hex_option")]
+    pub value: Option<u32>,
+
+    /// Register value => Target name, on the register that selects the target.
+    #[serde(default, serialize_with = "serialize_variants")]
+    #[serde(deserialize_with = "deserialize_variants")]
+    pub variants: Option<IndexMap<u32, String>>,
+}
+
+fn serialize_variants<S: serde::Serializer>(
+    variants: &Option<IndexMap<u32, String>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    struct Hex<'a>(&'a IndexMap<u32, String>);
+
+    impl Serialize for Hex<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            hex_keys_indexmap(self.0, serializer)
+        }
+    }
+
+    match variants {
+        Some(variants) => serializer.serialize_some(&Hex(variants)),
+        None => serializer.serialize_none(),
+    }
+}
+
+fn deserialize_variants<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<IndexMap<u32, String>>, D::Error> {
+    #[derive(Deserialize)]
+    struct Unique(
+        #[serde(deserialize_with = "maps_duplicate_key_is_error::deserialize")]
+        IndexMap<u32, String>,
+    );
+
+    Ok(Option::<Unique>::deserialize(deserializer)?.map(|unique| unique.0))
 }
 
 /// Espressif chip detection information.
@@ -404,4 +540,86 @@ pub struct TiCfgApDetection {
     #[serde(serialize_with = "hex_keys_indexmap")]
     #[serde(deserialize_with = "maps_duplicate_key_is_error::deserialize")]
     pub variants: IndexMap<u32, String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id_register(yaml: &str) -> Result<IdRegisterDetection, yaml_serde::Error> {
+        yaml_serde::from_str(yaml)
+    }
+
+    const FICR: &str = "
+        rom_table_part: 0x6
+        registers:
+        - address: 0x10000100
+          value: 0x52805
+        - address: 0x10000104
+          variants:
+            0x41414141: ChipA
+            0x41414142: ChipB";
+
+    #[test]
+    fn id_register_values() {
+        let method: ChipDetectionMethod =
+            yaml_serde::from_str(&format!("!IdRegister\n{FICR}")).unwrap();
+        let method = method.as_id_register().unwrap();
+        assert_eq!(method.rom_table_part, Some(0x6));
+
+        let matches = method
+            .matches()
+            .map(|(register, value)| (register.address, value))
+            .collect::<Vec<_>>();
+        assert_eq!(matches, [(0x10000100, 0x52805)]);
+
+        let (register, targets) = method.selector().unwrap();
+        assert_eq!(register.address, 0x10000104);
+        assert_eq!(targets[&0x41414142], "ChipB");
+    }
+
+    #[test]
+    fn id_register_round_trips() {
+        let method = id_register(FICR).unwrap();
+        let yaml = yaml_serde::to_string(&method).unwrap();
+        let round_tripped = id_register(&yaml.replace('\'', "")).unwrap();
+        assert_eq!(round_tripped.registers, method.registers);
+    }
+
+    #[test]
+    fn id_register_rejects_invalid_registers() {
+        for (registers, error) in [
+            ("{ address: 0x0 }", "either a value or variants"),
+            (
+                "{ address: 0x0, value: 0x1, variants: { 0x1: A } }",
+                "either a value or variants",
+            ),
+            ("{ address: 0x0, value: 0x1 }", "exactly one register"),
+            (
+                "{ address: 0x0, variants: { 0x1: A } }, { address: 0x4, variants: { 0x1: B } }",
+                "exactly one register",
+            ),
+            (
+                "{ address: 0x0, variants: { 0x1: A, 0x1: B } }",
+                "duplicate",
+            ),
+        ] {
+            let result = id_register(&format!("registers: [{registers}]"));
+            assert!(
+                result
+                    .as_ref()
+                    .is_err_and(|e| e.to_string().contains(error)),
+                "{registers}: {result:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "postcard")]
+    #[test]
+    fn id_register_postcard_round_trips() {
+        let method = id_register(FICR).unwrap();
+        let bytes = postcard::to_stdvec(&method).unwrap();
+        let round_tripped: IdRegisterDetection = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(round_tripped.registers, method.registers);
+    }
 }
